@@ -1,0 +1,123 @@
+# ***Portfolio***
+Yihan Li
+Master of City and Regional Planning & 
+M.s. in Geographic Information Science and Technology
+
+# **Gwinnett County Internship**
+## Task 1: Total Number of Job change from 2015 to 2023 at Blocks
+### Import Libraries
+```{r, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(tidycensus)
+library(tmap)
+```
+
+### Import Data
+```{r, message=FALSE, warning=FALSE, results='hide'}
+# Import LODES Employment Data
+lodes_2015 <- read.csv("ga_wac_S000_JT00_2015.csv")
+lodes_2023 <- read.csv("ga_wac_S000_JT00_2023.csv")
+
+# Import Census Block Groups
+block <- get_decennial(key = Sys.getenv("CENSUS_API_KEY"),
+                       geography = "block",
+                       state = "GA",
+                       county = "Gwinnett",
+                       geometry = TRUE,
+                       year = "2020",
+                       # Total Population
+                       variables = "P1_001N")
+```
+
+### Clean Data
+We only want to keep the records of blocks in Gwinnett County
+```{r}
+# Filter by Gwinnett County
+# 13 = Georgia
+# 135 = Gwinnett County
+# So, GEOID of blocks belonging to Gwinnett County start with 13135
+
+# 2015 Data
+lodes_2015_clean <- lodes_2015 %>%
+  # Only select GEOID and C000 (Total Jobs)
+  select(w_geocode, C000) %>%
+  # Rename column
+  rename(GEOID = w_geocode,
+         total_jobs_2015 = C000) %>%
+  # Filter blocks in Gwinnett County
+  filter(str_starts(GEOID, "13135"))
+
+# 2023 Data
+lodes_2023_clean <- lodes_2023 %>%
+  # Only select GEOID and C000 (Total Jobs)
+  select(w_geocode, C000) %>%
+  # Rename column
+  rename(GEOID = w_geocode,
+         total_jobs_2023 = C000) %>%
+  # Filter blocks in Gwinnett County
+  filter(str_starts(GEOID, "13135"))
+```
+
+### Join Data
+```{r}
+# Left join two tables together
+lodes_join <- lodes_2023_clean %>%
+  # Left join by GEOID
+  left_join(lodes_2015_clean,
+            by = "GEOID") %>% 
+  # Calculate the job change
+  # Fill NA for total_job_2015 first because some GEOID in 2023 is not in 2015
+  mutate(total_jobs_2015_na = replace_na(total_jobs_2015, 0),
+         job_change = total_jobs_2023 - total_jobs_2015_na,
+         GEOID = factor(GEOID))
+```
+
+Now join the data frame back to census block
+```{r}
+# Left join
+block_join <- block %>%
+  left_join(lodes_join,
+            by = "GEOID") %>%
+  select(GEOID,
+         total_jobs_2023,
+         total_jobs_2015,
+         job_change,
+         geometry) %>%
+  # Calculate percent job change from 2015 to 2023
+  mutate(percent_job_change = round(job_change / total_jobs_2015 * 100, 2))
+```
+
+### Display on map
+```{r, message=FALSE, warning=FALSE}
+tmap_mode("view") + 
+  tm_shape(block_join) +
+    tm_polygons(
+      fill = "total_jobs_2023",
+      fill_alpha = 0.8,
+      fill.scale = tm_scale_intervals(
+        style = "quantile",
+        # 5 Breaks
+        n = 5,
+        # Yellow to Red color palette
+        values = "YlOrRd"
+      ),
+      lwd = 0
+    )
+```
+
+### Export Data
+```{r}
+# Export to csv
+lodes_export <- lodes_join %>%
+  # Select Desirable columns
+  select(GEOID, 
+         total_jobs_2023,
+         total_jobs_2015_na, 
+         job_change) %>%
+  # Rename column
+  rename(total_jobs_2015 = total_jobs_2015_na)
+
+# Write to csv
+write.csv(lodes_export, "job_change_2023_2015_26_1015.csv")
+```
+
